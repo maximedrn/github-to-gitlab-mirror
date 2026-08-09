@@ -3,7 +3,7 @@ module github.com/maximedrn/github-to-gitlab-mirror
 go 1.26.4
 
 require (
-	github.com/go-git/go-git/v5 v5.19.1
+	github.com/go-git/go-git/v5 v5.19.2
 	github.com/google/go-github/v72 v72.0.0
 	gitlab.com/gitlab-org/api/client-go v1.46.0
 	golang.org/x/oauth2 v0.36.0
