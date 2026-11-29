@@ -18,6 +18,8 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/transport"
 	"github.com/go-git/go-git/v5/plumbing/transport/http"
 	"github.com/go-git/go-git/v5/storage/memory"
+
+	"github.com/maximedrn/github-to-gitlab-mirror/internal/redact"
 )
 
 // Client exposes the go-git mirror operations required by the mirroring
@@ -143,6 +145,12 @@ func (client *Client) MirrorPush(
 		writer:  os.Stderr,
 		secrets: []string{token},
 	}
+	var pushURLs []string = remote.Config().URLs
+	if len(pushURLs) > 0 {
+		if target, parseError := url.Parse(pushURLs[len(pushURLs)-1]); parseError == nil {
+			progress.repositoryPath = strings.TrimSuffix(target.Path, ".git")
+		}
+	}
 
 	var pushError error = remote.PushContext(
 		requestContext,
@@ -153,6 +161,7 @@ func (client *Client) MirrorPush(
 			Progress:   progress,
 		},
 	)
+	_ = progress.flush()
 	if pushError != nil && !errors.Is(pushError, git.NoErrAlreadyUpToDate) {
 		return fmt.Errorf("Mirror push: %w", pushError)
 	}
@@ -338,23 +347,53 @@ func redactSecrets(text string, secrets ...string) string {
 // so every sideband progress message the remote emits (for GitLab the
 // "remote: GitLab: <reason>" lines explaining a pre-receive hook
 // rejection) is forwarded to the parent process's stderr with
-// credentials redacted. go-git normally drops this stream, leaving only
-// "pre-receive hook declined" without the actionable explanation.
+// repository names and credentials redacted. go-git normally drops this
+// stream, leaving only "pre-receive hook declined" without the explanation.
 type redactingProgress struct {
-	writer  *os.File
-	secrets []string
+	writer         *os.File
+	secrets        []string
+	repositoryPath string
+	pending        []byte
+	discardLine    bool
 }
 
-// Write redacts secrets from chunk and forwards it verbatim (preserving
-// line breaks and the leading "remote: " prefix go-git adds) to the
-// underlying writer.
+// Write buffers through the end of a progress line so names and tokens
+// split across sideband packets can be masked before anything is printed.
 func (progress *redactingProgress) Write(chunk []byte) (int, error) {
-	var redacted string = redactSecrets(string(chunk), progress.secrets...)
-	var bytesWritten int
-	var writeError error
-	bytesWritten, writeError = progress.writer.Write([]byte(redacted))
-	if writeError != nil {
-		return bytesWritten, writeError
+	const maxLineLength int = 64 * 1024
+	var total int = len(chunk)
+	for len(chunk) > 0 {
+		var end int = bytes.IndexAny(chunk, "\r\n")
+		var fragment []byte = chunk
+		if end >= 0 {
+			fragment = chunk[:end+1]
+		}
+		if len(progress.pending)+len(fragment) > maxLineLength {
+			progress.discardLine = true
+		}
+		if !progress.discardLine {
+			progress.pending = append(progress.pending, fragment...)
+		}
+		if end >= 0 {
+			if writeError := progress.flush(); writeError != nil {
+				return total - len(chunk), writeError
+			}
+		}
+		chunk = chunk[len(fragment):]
 	}
-	return len(chunk), nil
+	return total, nil
+}
+
+// flush prints buffered progress, including a final line without a newline.
+func (progress *redactingProgress) flush() error {
+	var line []byte = progress.pending
+	var discardLine bool = progress.discardLine
+	progress.pending = line[:0]
+	progress.discardLine = false
+	if discardLine || len(line) == 0 {
+		return nil
+	}
+	var redacted string = redactSecrets(string(line), progress.secrets...)
+	_, writeError := progress.writer.WriteString(redact.Text(redacted, progress.repositoryPath))
+	return writeError
 }

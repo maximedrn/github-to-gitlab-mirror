@@ -12,6 +12,7 @@ import (
 
 	"github.com/maximedrn/github-to-gitlab-mirror/internal/github"
 	"github.com/maximedrn/github-to-gitlab-mirror/internal/gitlab"
+	"github.com/maximedrn/github-to-gitlab-mirror/internal/redact"
 )
 
 // SyncStatus describes the outcome of synchronizing a single repository.
@@ -326,7 +327,8 @@ func (syncer *Syncer) syncRepository(
 	defer func() { _ = os.RemoveAll(temporaryDirectory) }()
 
 	var cloneDirectory string = temporaryDirectory + "/repo.git"
-	log.Printf("start clone for %q", repository.FullName)
+	var maskedRepository string = redact.Repository(repository.FullName)
+	log.Printf("start clone for %q", maskedRepository)
 	var cloneError error = syncer.mirrorClient.MirrorClone(
 		requestContext,
 		githubURL,
@@ -341,9 +343,9 @@ func (syncer *Syncer) syncRepository(
 			Err:    fmt.Errorf("mirror clone: %w", cloneError),
 		}
 	}
-	log.Printf("done clone for %q", repository.FullName)
+	log.Printf("done clone for %q", maskedRepository)
 
-	log.Printf("start lfs for %q", repository.FullName)
+	log.Printf("start lfs for %q", maskedRepository)
 	var lfsError error = syncer.mirrorClient.MirrorLFS(
 		requestContext,
 		cloneDirectory,
@@ -361,9 +363,9 @@ func (syncer *Syncer) syncRepository(
 			Err:    fmt.Errorf("mirror lfs: %w", lfsError),
 		}
 	}
-	log.Printf("done lfs for %q", repository.FullName)
+	log.Printf("done lfs for %q", maskedRepository)
 
-	log.Printf("start push for %q", repository.FullName)
+	log.Printf("start push for %q", maskedRepository)
 	var pushError error = syncer.mirrorClient.MirrorPush(
 		requestContext,
 		cloneDirectory,
@@ -378,7 +380,7 @@ func (syncer *Syncer) syncRepository(
 			Err:    fmt.Errorf("mirror push: %w", pushError),
 		}
 	}
-	log.Printf("done push for %q", repository.FullName)
+	log.Printf("done push for %q", maskedRepository)
 
 	var defaultBranchError error = syncer.gitlabClient.SetDefaultBranch(
 		requestContext,

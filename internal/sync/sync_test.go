@@ -1,8 +1,10 @@
 package sync_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log"
 	"strings"
 	"testing"
 
@@ -214,6 +216,11 @@ func TestSync_SkipsWhenRefsIdentical(test *testing.T) {
 // StatusSynced and creates the destination project when the GitHub and
 // GitLab remotes advertise different refs.
 func TestSync_SyncsWhenRefsDiffer(test *testing.T) {
+	var progress bytes.Buffer
+	var previousOutput = log.Writer()
+	log.SetOutput(&progress)
+	test.Cleanup(func() { log.SetOutput(previousOutput) })
+
 	var requestContext context.Context = context.Background()
 
 	var githubStub *fakeGitHub = &fakeGitHub{
@@ -265,6 +272,17 @@ func TestSync_SyncsWhenRefsDiffer(test *testing.T) {
 	}
 	if results[0].Status != sync.StatusSynced {
 		test.Errorf("Expected StatusSynced, got %v", results[0].Status)
+	}
+	for _, step := range []string{"clone", "lfs", "push"} {
+		for _, phase := range []string{"start", "done"} {
+			var marker string = phase + " " + step + ` for "u***r/r***1"`
+			if !strings.Contains(progress.String(), marker) {
+				test.Errorf("Missing masked progress marker %q", marker)
+			}
+		}
+	}
+	if strings.Contains(progress.String(), "repository-1") {
+		test.Error("Progress disclosed the repository name")
 	}
 	if !gitlabStub.createdProjects["my-group/repository-1"] {
 		test.Error("Expected repository-1 to be created")
